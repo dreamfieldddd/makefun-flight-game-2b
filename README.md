@@ -1,8 +1,8 @@
 # Skylark Run II — Storm Courier
 
-[![make.fun](https://img.shields.io/badge/make.fun-best--flight--game-ffd76a)](https://make.fun/bounty/best-flight-game-20261220-1200)
-[![repo](https://img.shields.io/badge/github-makefun--flight--game--2b-8fb3e8)](https://github.com/dreamfieldddd/makefun-flight-game-2b)
-[![license](https://img.shields.io/badge/license-MIT-7ee787)](LICENSE)
+[![make.fun · best-flight-game-20261220-1200](https://make.fun/badge/best-flight-game-20261220-1200.svg)](https://make.fun/bounty/best-flight-game-20261220-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261220-1200)
+[![rank](https://make.fun/badge/best-flight-game-20261220-1200/dreamfieldddd/makefun-flight-game-2b/rank.svg)](https://make.fun/bounty/best-flight-game-20261220-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261220-1200)
+[![reward](https://make.fun/badge/best-flight-game-20261220-1200/dreamfieldddd/makefun-flight-game-2b/reward.svg)](https://make.fun/bounty/best-flight-game-20261220-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261220-1200)
 
 A one-file canvas flight game. You are the storm courier: thread **18 rings**
 through three legs — dawn coast past the lighthouse, a gusting storm band full
