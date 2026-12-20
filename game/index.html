@@ -1,651 +1,639 @@
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SKYLARK RUN II — Storm Courier</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skylark Run II — Storm Courier</title>
 <style>
-html,body{margin:0;height:100%;background:#070b1e;overflow:hidden;font-family:Verdana,Geneva,sans-serif}
-#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(1200px 700px at 50% 30%,#1d2a5e,#05081a)}
-canvas{width:min(100vw,141vh);height:min(70.9vw,100vh);box-shadow:0 30px 90px #000c;border-radius:10px;background:#87b7e8}
-</style></head><body><div id="wrap"><canvas id="c" width="1240" height="880"></canvas></div>
+  html,body{margin:0;height:100%;background:#0b1026;overflow:hidden;font-family:ui-monospace,Menlo,Consolas,monospace}
+  #wrap{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%}
+  .panel{position:absolute;color:#eaf2ff;text-shadow:0 1px 3px #0009;pointer-events:none}
+  #hud{top:14px;left:16px;font-size:15px;line-height:1.55}
+  #hud b{color:#ffd76a}
+  #banner{top:16%;left:0;right:0;text-align:center;font-size:34px;letter-spacing:3px;color:#fff}
+  #banner small{display:block;font-size:15px;letter-spacing:1px;color:#cfe2ff;margin-top:6px}
+  #center{top:50%;left:0;right:0;transform:translateY(-50%);text-align:center;color:#fff}
+  #center h1{font-size:52px;margin:0 0 6px;letter-spacing:4px}
+  #center p{margin:4px 0;color:#d7e6ff;font-size:16px}
+  .btn{pointer-events:auto;cursor:pointer;background:#ffd76a;color:#231a00;border:0;border-radius:10px;
+       padding:12px 30px;font:700 18px ui-monospace,monospace;margin-top:16px}
+  .btn:hover{background:#ffe28f}
+  #toast{bottom:18%;left:0;right:0;text-align:center;font-size:26px;color:#ffd76a;font-weight:700}
+  #keys{bottom:12px;left:0;right:0;text-align:center;font-size:13px;color:#b9cdf5}
+  .bar{display:inline-block;width:110px;height:9px;background:#ffffff2e;border-radius:5px;vertical-align:middle;overflow:hidden}
+  .bar i{display:block;height:100%;background:#7ee787}
+  #boostbar i{background:#ffd76a}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv"></canvas>
+  <div class="panel" id="hud"></div>
+  <div class="panel" id="banner"></div>
+  <div class="panel" id="toast"></div>
+  <div class="panel" id="center"></div>
+  <div class="panel" id="keys">←→↑↓ / WASD steer &nbsp;·&nbsp; SHIFT boost &nbsp;·&nbsp; C cockpit &nbsp;·&nbsp; P pause &nbsp;·&nbsp; M mute</div>
+</div>
 <script>
 "use strict";
-// SKYLARK RUN II — Storm Courier. One courier plane, three legs of weather:
-// dawn coast, a storm front full of balloons, then a night run over the city
-// to RWY 07. Thread 18 rings, chain combos, dodge traffic, land her gentle.
-const cv=document.getElementById('c'),x=cv.getContext('2d'),W=1240,H=880;
-const Q=new URLSearchParams(location.search),SHOT=Q.get('shot')||'';
-let seed=parseInt(Q.get('seed')||'11')||11;
-function rnd(){seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff}
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,t)=>a+(b-a)*t;
-const LEGS=[{name:'LEG 1 · DAWN COAST',sub:'warm up over the lighthouse shore'},
- {name:'LEG 2 · STORM FRONT',sub:'rain, gusts and runaway balloons'},
- {name:'LEG 3 · NIGHT CITY',sub:'traffic over the lights — then RWY 07'}];
-// ---- course: 18 rings in three legs of six, strip at the far end ----
-const rings=[];for(let i=0;i<18;i++)rings.push({z:950+i*1080,ox:Math.sin(i*1.9)*300,oy:170+((i*149)%210),got:false,perfect:false});
-const STRIP_Z=21200;
-const isles=[];for(let i=0;i<80;i++)isles.push({z:rnd()*22000,ox:(rnd()-0.5)*3600,r:45+rnd()*130,t:rnd()});
-const clouds=[];for(let i=0;i<30;i++)clouds.push({a:rnd()*6.28,y:rnd()*0.32,s:0.35+rnd()*0.8,dark:rnd()});
-const stars=[];for(let i=0;i<220;i++)stars.push({x:rnd(),y:rnd()*0.55,r:0.6+rnd()*1.7,tw:rnd()*6.28});
-const city=[];for(let i=0;i<260;i++)city.push({z:rnd()*9000,ox:(rnd()-0.5)*4200,h:30+rnd()*130,w:26+rnd()*60,lit:rnd()});
-// obstacles: balloons drift in the storm leg, rival planes cross at night
-const obstacles=[];
-for(let i=0;i<9;i++)obstacles.push({kind:'balloon',z:7300+i*760+rnd()*300,ox:(rnd()-0.5)*640,oy:190+rnd()*190,hit:false,near:false,hue:Math.floor(rnd()*4)});
-for(let i=0;i<7;i++)obstacles.push({kind:'plane',z:14200+i*980+rnd()*300,ox:(rnd()-0.5)*700,oy:200+rnd()*180,hit:false,near:false,dir:i%2?1:-1});
-const S={mode:'title',t:0,dist:0,px:0,alt:130,speed:0,thr:0.25,roll:0,pitch:0,head:72,
- score:0,time:150,ring:0,combo:0,bestCombo:0,perfects:0,nearMiss:0,hull:100,boost:0.7,
- msg:'',msgT:0,cam:'chase',shake:0,flash:0,bolt:0,invuln:0,leg:0,banner:0,paused:false,muted:false,
- landed:false,crash:false,wind:0,vsi:0,best:+(localStorage.getItem('skylark2best')||0),popups:[]};
-const keys={};let mouse={x:0,y:0,on:false};
-addEventListener('keydown',e=>{const k=e.key.toLowerCase();keys[k]=true;
- if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault();
- if(k==='c'&&S.mode==='fly')S.cam=S.cam==='chase'?'cockpit':'chase';
- if(k==='r')reset();
- if(k==='p'&&S.mode==='fly'){S.paused=!S.paused;say(S.paused?'Paused — P to resume':'Back in the air')}
- if(k==='m'){S.muted=!S.muted;say(S.muted?'Sound off':'Sound on')}
- if((e.key==='Enter'||e.key===' ')&&S.mode!=='fly')start();
+// Skylark Run II — Storm Courier
+// Fly the mail through dawn coast, a storm band and a night city.
+// Thread 18 rings, chain combos, dodge balloons and traffic, land the grade.
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const hud = document.getElementById("hud"), banner = document.getElementById("banner");
+const toast = document.getElementById("toast"), center = document.getElementById("center");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize); resize();
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const TAU = Math.PI * 2;
+
+// ---------- course definition ----------
+const LEGS = [
+  { name: "LEG 1 · DAWN COAST", sub: "Thread the rings past the lighthouse",
+    sky: ["#2b4a7a", "#e8906f", "#ffd9a0"], ground: "#27506b", fog: "#e8a37c", rings: 6 },
+  { name: "LEG 2 · STORM BAND", sub: "Gusts, rain and balloons — hold your line",
+    sky: ["#1c2333", "#39445c", "#5d6b84"], ground: "#22303f", fog: "#4a5870", rings: 6 },
+  { name: "LEG 3 · NIGHT CITY", sub: "Traffic crossing — bring the mail home",
+    sky: ["#05081c", "#101a3d", "#24356b"], ground: "#0d1530", fog: "#16224a", rings: 6 },
+];
+const RING_GAP = 260;              // metres between rings
+const COURSE = RING_GAP * 19;      // total length
+function legAt(z) { return clamp(Math.floor(z / (COURSE / 3)), 0, 2); }
+
+function buildCourse() {
+  const rings = [], obstacles = [];
+  let x = 0, y = 60;
+  for (let i = 0; i < 18; i++) {
+    x = clamp(x + rand(-55, 55), -85, 85);
+    y = clamp(y + rand(-26, 26), 26, 105);
+    rings.push({ x, y, z: RING_GAP * (i + 1), r: 17, hit: 0, leg: legAt(RING_GAP * (i + 1)) });
+  }
+  for (let i = 0; i < 9; i++)      // storm balloons
+    obstacles.push({ kind: "balloon", x: rand(-95, 95), y: rand(35, 100),
+                     z: COURSE / 3 + rand(120, COURSE / 3 - 120), r: 11, ph: rand(0, TAU) });
+  for (let i = 0; i < 7; i++)      // night traffic
+    obstacles.push({ kind: "traffic", x: rand(-120, 120), y: rand(40, 100),
+                     z: COURSE * 2 / 3 + rand(120, COURSE / 3 - 120), r: 9,
+                     vx: (Math.random() < .5 ? -1 : 1) * rand(14, 26), ph: rand(0, TAU) });
+  const buildings = [];
+  for (let i = 0; i < 90; i++)
+    buildings.push({ x: (Math.random() < .5 ? -1 : 1) * rand(55, 190),
+                     z: COURSE * 2 / 3 + Math.random() * COURSE / 3,
+                     w: rand(16, 34), h: rand(25, 95), seed: Math.random() * 999 });
+  const stars = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random() * .6, s: rand(.6, 2) }));
+  return { rings, obstacles, buildings, stars };
+}
+
+// ---------- state ----------
+const S = {
+  mode: "title",            // title | fly | done
+  t: 0, z: 0, x: 0, y: 60, vx: 0, vy: 0, roll: 0, pitch: 0,
+  speed: 0, boost: 1, hull: 1, invuln: 0, shake: 0,
+  score: 0, combo: 0, bestCombo: 0, perfect: 0, threaded: 0, near: 0,
+  leg: 0, bannerT: 0, toastT: 0, cockpit: false, paused: false, muted: false,
+  wind: 0, flash: 0, popups: [], course: buildCourse(),
+  best: +(localStorage.getItem("skylark2-best") || 0),
+};
+const keys = {};
+window.addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if (e.code === "KeyC") S.cockpit = !S.cockpit;
+  if (e.code === "KeyP" && S.mode === "fly") S.paused = !S.paused;
+  if (e.code === "KeyM") S.muted = !S.muted;
+  if ((e.code === "Space" || e.code === "Enter") && S.mode !== "fly") startRun();
+  if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"].includes(e.code)) e.preventDefault();
 });
-addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
-cv.addEventListener('mousemove',e=>{const r=cv.getBoundingClientRect();
- mouse.x=((e.clientX-r.left)/r.width-0.5)*2;mouse.y=((e.clientY-r.top)/r.height-0.5)*2;mouse.on=true});
-cv.addEventListener('click',()=>{if(S.mode!=='fly')start()});
-function reset(){Object.assign(S,{mode:'title',dist:0,px:0,alt:130,speed:0,thr:0.25,roll:0,pitch:0,head:72,
- score:0,time:150,ring:0,combo:0,bestCombo:0,perfects:0,nearMiss:0,hull:100,boost:0.7,leg:0,banner:0,
- paused:false,landed:false,crash:false,invuln:0,popups:[]});
- rings.forEach(r=>{r.got=false;r.perfect=false});obstacles.forEach(o=>{o.hit=false;o.near=false})}
-function start(){reset();S.mode='fly';S.banner=3.4;say('Throttle up — thread the amber rings!')}
-function say(m){S.msg=m;S.msgT=3.4}
-function popup(txt,col){S.popups.push({txt,col:col||'#ffe9a8',age:0,x:W/2+(rnd()-0.5)*160,y:H*0.42})}
-let AC=null;
-function beep(f,d,type,g){if(S.muted)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();
- const o=AC.createOscillator(),gn=AC.createGain();o.type=type||'sine';o.frequency.value=f;
- gn.gain.setValueAtTime(g||0.06,AC.currentTime);gn.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+d);
- o.connect(gn).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
-function chime(perfect){const base=perfect?1046:880;beep(base,0.16,'sine',0.08);
- setTimeout(()=>beep(base*1.5,0.22,'sine',0.07),85);if(perfect)setTimeout(()=>beep(base*2,0.3,'sine',0.06),170)}
-const mult=()=>Math.min(4,1+Math.floor(S.combo/3));
-function legOf(){return S.ring<6?0:S.ring<12?1:2}
-function update(dt){
- S.t+=dt;if(S.msgT>0)S.msgT-=dt;if(S.flash>0)S.flash-=dt*2;if(S.banner>0)S.banner-=dt;
- if(S.invuln>0)S.invuln-=dt;
- S.popups=S.popups.filter(p=>(p.age+=dt)<1.5);
- if(S.mode!=='fly'||S.paused)return;
- S.time-=dt;
- const leg=legOf();
- if(leg!==S.leg){S.leg=leg;S.banner=3.6;say(LEGS[leg].name+' — '+LEGS[leg].sub);beep(523,0.25,'triangle',0.07)}
- // weather: storm leg gusts and turbulence, night leg calmer
- const gust=leg===1?Math.sin(S.t*1.7)*16+Math.sin(S.t*4.3)*7:Math.sin(S.t*0.35)*7;
- S.wind=gust;
- if(leg===1&&rnd()<dt*0.22){S.bolt=0.14;setTimeout(()=>beep(64,0.5,'sawtooth',0.035),260)}
- if(S.bolt>0)S.bolt-=dt;
- const L=keys['a']||keys['arrowleft'],R=keys['d']||keys['arrowright'],
-       U=keys['w']||keys['arrowup'],D=keys['s']||keys['arrowdown'];
- let rollIn=(R?1:0)-(L?1:0),pitchIn=(U?1:0)-(D?1:0);
- if(mouse.on&&!rollIn&&!pitchIn){rollIn=clamp(mouse.x*1.4,-1,1);pitchIn=clamp(-mouse.y*1.2,-1,1)}
- if(leg===1)rollIn+=Math.sin(S.t*6.1)*0.14; // turbulence shoves the wings
- S.roll=lerp(S.roll,clamp(rollIn,-1,1)*0.85,dt*4.5);
- S.pitch=lerp(S.pitch,pitchIn,dt*4);
- if(keys['shift'])S.thr=clamp(S.thr+dt*0.55,0,1);
- if(keys['control']||keys['ctrl'])S.thr=clamp(S.thr-dt*0.55,0,1);
- const boosting=keys[' ']&&S.boost>0;
- if(boosting)S.boost=clamp(S.boost-dt*0.34,0,1);else S.boost=clamp(S.boost+dt*0.05,0,1);
- const target=28+S.thr*152+(boosting?58:0)-S.pitch*22;
- S.speed=lerp(S.speed,target,dt*0.75);
- S.head=(S.head+S.roll*dt*26+360)%360;
- S.px=clamp(S.px+(S.roll*330+S.wind*4.2)*dt,-620,620);
- const climb=S.pitch*(S.speed*0.34)-Math.max(0,52-S.speed)*0.55;
- S.vsi=lerp(S.vsi,climb,dt*3);S.alt+=climb*dt;S.dist+=S.speed*dt*2.1;
- // rings with combo scoring
- const r=rings[S.ring];
- if(r&&S.dist>=r.z-24){
-   const dx=S.px-r.ox,dy=S.alt-r.oy,off=Math.hypot(dx,dy);
-   if(off<118){
-     const perfect=off<46;r.got=true;r.perfect=perfect;S.ring++;S.combo++;
-     S.bestCombo=Math.max(S.bestCombo,S.combo);if(perfect)S.perfects++;
-     const pts=(perfect?420:250)+Math.round(S.speed)*mult();
-     S.score+=pts;S.time+=4;S.boost=clamp(S.boost+0.3,0,1);S.flash=1;
-     popup((perfect?'PERFECT +':'RING +')+pts+(mult()>1?'  ×'+mult():''),perfect?'#7dffb0':'#ffd94d');
-     say((perfect?'Dead centre! ':'Ring threaded! ')+'+4s — '+S.ring+' of 18 · combo ×'+mult());
-     chime(perfect);
-     if(S.ring===rings.length)say('All 18 rings — land on RWY 07, below 125 kt!');
-   }else if(S.dist>r.z+34){
-     S.ring++;if(S.combo>2)popup('COMBO LOST','#ff8a7a');S.combo=0;
-     say('Ring missed — combo reset, next gate ahead');beep(220,0.25,'triangle',0.06);
-   }
- }
- // obstacles: balloons hang still, rival planes slide across your line
- for(const o of obstacles){
-   if(o.kind==='plane')o.ox+=o.dir*dt*46;
-   const dz=o.z-S.dist;if(dz<-60||dz>2400||o.hit)continue;
-   const off=Math.hypot(S.px-o.ox,S.alt-o.oy);
-   if(Math.abs(dz)<30&&off<62&&S.invuln<=0){
-     o.hit=true;S.hull-=34;S.invuln=2.2;S.shake=1;S.combo=0;S.speed*=0.72;
-     popup(o.kind==='balloon'?'BALLOON STRIKE! −34 HULL':'TRAFFIC COLLISION! −34 HULL','#ff6b5e');
-     say('Hull '+Math.max(0,S.hull)+'% — '+(S.hull>0?'keep her flying!':'she is breaking up!'));
-     beep(82,0.55,'sawtooth',0.1);
-     if(S.hull<=0){S.crash=true;S.mode='done';finish()}
-   }else if(!o.near&&dz<0&&off>=62&&off<150){
-     o.near=true;S.nearMiss++;const pts=150*mult();S.score+=pts;
-     popup('NEAR MISS +'+pts,'#9fe8ff');beep(1175,0.12,'sine',0.05);
-   }
- }
- const onStrip=S.dist>STRIP_Z-700&&S.dist<STRIP_Z+900;
- if(S.alt<=14){
-   if(onStrip&&S.speed<125&&Math.abs(S.roll)<0.35){
-     S.alt=14;S.landed=true;S.mode='done';
-     S.score+=Math.max(0,Math.round(S.time))*12+Math.round(S.hull)*6+800;finish();
-     beep(660,0.3);setTimeout(()=>beep(990,0.45),170);
-   }else if(S.dist>320){S.crash=true;S.mode='done';S.shake=1;finish();beep(90,0.6,'sawtooth',0.09)}
-   else S.alt=14;
- }
- if(S.alt>640){S.alt=640;say('Ceiling — ease her down')}
- if(S.time<=0){S.time=0;S.mode='done';finish()}
+window.addEventListener("keyup", e => keys[e.code] = false);
+
+function startRun() {
+  Object.assign(S, { mode: "fly", t: 0, z: 0, x: 0, y: 60, vx: 0, vy: 0, roll: 0, pitch: 0,
+    speed: 46, boost: 1, hull: 1, invuln: 0, shake: 0, score: 0, combo: 0, bestCombo: 0,
+    perfect: 0, threaded: 0, near: 0, leg: 0, bannerT: 2.6, toastT: 0, paused: false,
+    wind: 0, flash: 0, popups: [], course: buildCourse() });
+  center.innerHTML = "";
+  showBanner(LEGS[0].name, LEGS[0].sub);
 }
-function finish(){if(S.score>S.best){S.best=S.score;try{localStorage.setItem('skylark2best',S.best)}catch(e){}}}
-function grade(){if(!S.landed)return'—';const s=S.score;
- return s>=15000?'S':s>=11500?'A':s>=8000?'B':s>=4500?'C':'D'}
+function showBanner(a, b) { banner.innerHTML = a + "<small>" + b + "</small>"; S.bannerT = 2.6; }
+function showToast(s) { toast.textContent = s; S.toastT = 1.4; }
+
+// ---------- audio (original synth, no samples) ----------
+let AC = null, engineOsc = null, engineGain = null;
+function audio() {
+  if (AC || S.muted) return;
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    engineOsc = AC.createOscillator(); engineGain = AC.createGain();
+    engineOsc.type = "sawtooth"; engineOsc.frequency.value = 62;
+    engineGain.gain.value = 0.0;
+    const f = AC.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 420;
+    engineOsc.connect(f).connect(engineGain).connect(AC.destination); engineOsc.start();
+  } catch (e) { /* silent */ }
+}
+function blip(freq, dur, vol, type) {
+  if (!AC || S.muted) return;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || "sine"; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + dur);
+  o.connect(g).connect(AC.destination); o.start(); o.stop(AC.currentTime + dur);
+}
+const sfx = {
+  ring: c => { blip(660 + c * 60, .18, .12); blip(990 + c * 60, .25, .08); },
+  perfect: () => { [880, 1174, 1568].forEach((f, i) => setTimeout(() => blip(f, .22, .1), i * 70)); },
+  miss: () => blip(196, .3, .1, "triangle"),
+  hit: () => blip(90, .4, .22, "square"),
+  thunder: () => blip(48, 1.1, .16, "triangle"),
+};
+
+// ---------- update ----------
+function update(dt) {
+  S.t += dt;
+  if (S.bannerT > 0) { S.bannerT -= dt; if (S.bannerT <= 0) banner.innerHTML = ""; }
+  if (S.toastT > 0) { S.toastT -= dt; if (S.toastT <= 0) toast.textContent = ""; }
+  S.popups = S.popups.filter(p => (p.life -= dt) > 0);
+  if (S.mode !== "fly" || S.paused) return;
+
+  const leg = legAt(S.z);
+  if (leg !== S.leg) { S.leg = leg; showBanner(LEGS[leg].name, LEGS[leg].sub); }
+  // storm weather
+  S.wind = leg === 1 ? Math.sin(S.t * .7) * 14 + Math.sin(S.t * 2.3) * 6 : Math.sin(S.t * .4) * 2;
+  if (leg === 1 && Math.random() < dt * .14) { S.flash = 1; sfx.thunder(); }
+  S.flash = Math.max(0, S.flash - dt * 3.2);
+
+  const left = keys.ArrowLeft || keys.KeyA, right = keys.ArrowRight || keys.KeyD;
+  const up = keys.ArrowUp || keys.KeyW, down = keys.ArrowDown || keys.KeyS;
+  const boosting = (keys.ShiftLeft || keys.ShiftRight) && S.boost > 0;
+  S.boost = clamp(S.boost + (boosting ? -dt * .34 : dt * .16), 0, 1);
+  const targetSpeed = boosting ? 92 : 52;
+  S.speed = lerp(S.speed, targetSpeed, dt * 1.6);
+
+  S.vx += ((right ? 1 : 0) - (left ? 1 : 0)) * 150 * dt;
+  S.vy += ((up ? 1 : 0) - (down ? 1 : 0)) * 120 * dt;
+  S.vx += S.wind * dt * 1.7;
+  if (leg === 1) S.vy += Math.sin(S.t * 5.1) * 26 * dt;      // turbulence
+  S.vx *= Math.pow(.12, dt); S.vy *= Math.pow(.1, dt);
+  S.x = clamp(S.x + S.vx * dt, -130, 130);
+  S.y = clamp(S.y + S.vy * dt, 8, 135);
+  S.roll = lerp(S.roll, clamp(-S.vx * .011, -.85, .85), dt * 6);
+  S.pitch = lerp(S.pitch, clamp(S.vy * .006, -.4, .4), dt * 6);
+  const prevZ = S.z;
+  S.z += S.speed * dt;
+  S.invuln = Math.max(0, S.invuln - dt);
+  S.shake = Math.max(0, S.shake - dt * 2.4);
+
+  // rings
+  for (const r of S.course.rings) {
+    if (r.hit || prevZ >= r.z || S.z < r.z) continue;
+    const d = Math.hypot(S.x - r.x, S.y - r.y);
+    if (d <= r.r) {
+      r.hit = 1; S.threaded++; S.combo++;
+      S.bestCombo = Math.max(S.bestCombo, S.combo);
+      const mult = Math.min(4, 1 + Math.floor(S.combo / 3));
+      const perfect = d <= r.r * .38;
+      if (perfect) S.perfect++;
+      const pts = (perfect ? 250 : 100) * mult;
+      S.score += pts;
+      S.popups.push({ x: r.x, y: r.y + 14, z: r.z, text: (perfect ? "PERFECT +" : "+") + pts, life: 1.3 });
+      if (perfect) { sfx.perfect(); showToast("PERFECT · combo ×" + mult); }
+      else { sfx.ring(S.combo); if (S.combo >= 3) showToast("COMBO " + S.combo + " · ×" + mult); }
+    } else {
+      r.hit = -1;
+      if (d <= r.r * 1.9) { S.near++; S.score += 25;
+        S.popups.push({ x: r.x, y: r.y + 14, z: r.z, text: "NEAR +25", life: 1.1 }); }
+      if (S.combo >= 3) showToast("combo lost");
+      S.combo = 0; sfx.miss();
+    }
+  }
+  // obstacles
+  for (const o of S.course.obstacles) {
+    if (o.kind === "traffic") { o.x += o.vx * dt; if (Math.abs(o.x) > 150) o.vx *= -1; }
+    if (S.invuln > 0) continue;
+    if (Math.abs(S.z - o.z) < 7 && Math.hypot(S.x - o.x, S.y - o.y) < o.r + 4) {
+      S.hull -= .34; S.invuln = 1.6; S.shake = 1; S.combo = 0;
+      showToast(S.hull <= 0 ? "AIRFRAME LOST" : "HULL " + Math.round(S.hull * 100) + "%");
+      sfx.hit();
+      if (S.hull <= 0) return finish(false);
+    }
+  }
+  if (engineOsc) {
+    engineOsc.frequency.value = 52 + S.speed * .55;
+    engineGain.gain.value = S.muted ? 0 : .028;
+  }
+  // low-altitude warning over the rooftops and sea
+  if (S.y < 16 && Math.sin(S.t * 9) > 0) showToast("⚠ PULL UP");
+  if (S.z >= COURSE) finish(true);
+}
+
+function grade() {
+  const s = S.score + S.threaded * 40 + Math.round(S.hull * 300);
+  return s >= 3400 ? "S" : s >= 2600 ? "A" : s >= 1800 ? "B" : s >= 1000 ? "C" : "D";
+}
+function finish(arrived) {
+  S.mode = "done";
+  if (engineGain) engineGain.gain.value = 0;
+  const total = S.score + S.threaded * 40 + Math.round(Math.max(0, S.hull) * 300);
+  S.best = Math.max(S.best, total);
+  localStorage.setItem("skylark2-best", S.best);
+  center.innerHTML =
+    "<h1>" + (arrived ? "MAIL DELIVERED" : "DOWN IN THE STORM") + "</h1>" +
+    "<p style='font-size:64px;color:#ffd76a;margin:2px'>" + grade() + "</p>" +
+    "<p>Score <b>" + total + "</b> · best " + S.best + "</p>" +
+    "<p>Rings " + S.threaded + "/18 · perfect " + S.perfect +
+    " · best combo " + S.bestCombo + " · near misses " + S.near + "</p>" +
+    "<p>Hull " + Math.max(0, Math.round(S.hull * 100)) + "% · time " + S.t.toFixed(1) + "s</p>" +
+    "<button class='btn' id='again'>FLY AGAIN</button>";
+  document.getElementById("again").onclick = () => { audio(); startRun(); };
+}
+
+// ---------- projection ----------
+function project(x, y, z) {
+  const dz = z - S.z;
+  if (dz < 2) return null;
+  const f = H * 1.15 / dz;
+  return { sx: W / 2 + (x - S.x) * f, sy: H * .54 - (y - S.y) * f, f, dz };
+}
+
 // ---------- drawing ----------
-function rr(a,b,w,h,r){x.beginPath();x.roundRect(a,b,w,h,r)}
-// leg blend 0=dawn 1=storm 2=night, eased by rings threaded
-function mood(){const p=S.ring/6;return clamp(p,0,2)}
-function sky(){
- const m=mood(),g=x.createLinearGradient(0,0,0,H*0.72);
- const stops=m<1?[[0,'#35579e'],[0.45,'#7d9cc4'],[0.8,'#e8a56b'],[1,'#ffd9a0']]
-   :m<1.5?[[0,'#2c3550'],[0.5,'#4a5878'],[0.85,'#7d8496'],[1,'#a8a294']]
-   :[[0,'#050a24'],[0.5,'#0d1a42'],[0.85,'#233463'],[1,'#3d4470']];
- stops.forEach(s=>g.addColorStop(s[0],s[1]));x.fillStyle=g;x.fillRect(0,0,W,H);
- if(m>1.4){ // stars + moon fade in for the night leg
-   const a=clamp((m-1.4)*2,0,1);
-   for(const s of stars){x.fillStyle=`rgba(255,255,255,${a*(0.35+0.65*Math.abs(Math.sin(S.t*1.3+s.tw)))})`;
-     x.beginPath();x.arc(s.x*W,s.y*H,s.r,0,7);x.fill()}
-   const mx=W*0.82,my=H*0.16,mg=x.createRadialGradient(mx,my,8,mx,my,150);
-   mg.addColorStop(0,`rgba(240,246,255,${0.9*a})`);mg.addColorStop(0.3,`rgba(190,210,255,${0.35*a})`);mg.addColorStop(1,'rgba(190,210,255,0)');
-   x.fillStyle=mg;x.fillRect(mx-160,my-160,320,320);
-   x.fillStyle='#eef3ff';x.beginPath();x.arc(mx,my,30,0,7);x.fill();
-   x.fillStyle='rgba(180,195,225,.55)';x.beginPath();x.arc(mx-10,my-6,6,0,7);x.arc(mx+9,my+11,4.5,0,7);x.fill();
- }else{ // dawn sun, smothered as the storm leg arrives
-   const sx=W*0.76-(S.head-72)*2,sy=H*0.3-m*H*0.05,dim=1-m*0.75;
-   const sg=x.createRadialGradient(sx,sy,10,sx,sy,260);
-   sg.addColorStop(0,`rgba(255,240,190,${0.95*dim})`);sg.addColorStop(0.25,`rgba(255,200,110,${0.5*dim})`);sg.addColorStop(1,'rgba(255,200,110,0)');
-   x.fillStyle=sg;x.fillRect(sx-270,sy-270,540,540);
-   x.fillStyle=`rgba(255,246,207,${dim})`;x.beginPath();x.arc(sx,sy,38,0,7);x.fill();
- }
- if(S.bolt>0){x.fillStyle=`rgba(230,238,255,${S.bolt*2.4})`;x.fillRect(0,0,W,H)}
-}
-function mountains(horizon){
- const m=mood();
- const cols=m<1?['#7d94b8','#546f96']:m<1.5?['#4c5872','#39445e']:['#1a2750','#121d3e'];
- for(let layer=0;layer<2;layer++){
-  x.beginPath();x.moveTo(0,horizon);
-  for(let i=0;i<=28;i++){const px=i/28*W;
-   const ph=(Math.abs(Math.sin(i*2.3+layer*4+S.head*0.02+layer))*(layer?95:150)+30)*(1-S.alt/950);
-   x.lineTo(px,horizon-ph);x.lineTo(px+W/56,horizon-ph*0.35)}
-  x.lineTo(W,horizon);x.closePath();x.fillStyle=cols[layer];x.fill();
-  if(m<1.4){x.fillStyle=`rgba(255,255,255,${0.75-m*0.4})`;
-   for(let i=0;i<=14;i++){const px=i/14*W;
-    const ph=(Math.abs(Math.sin(i*4.6+layer*4+S.head*0.02))*(layer?95:150)+30)*(1-S.alt/950);
-    x.beginPath();x.moveTo(px-16,horizon-ph+20);x.lineTo(px,horizon-ph);x.lineTo(px+16,horizon-ph+20);
-    x.lineTo(px+5,horizon-ph+12);x.lineTo(px,horizon-ph+19);x.lineTo(px-6,horizon-ph+11);x.closePath();x.fill()}}
- }
-}
-function ground(horizon){
- const m=mood(),g=x.createLinearGradient(0,horizon,0,H);
- if(m<1){g.addColorStop(0,'#e8a56b');g.addColorStop(0.25,'#4d84b8');g.addColorStop(1,'#1d4e86')}
- else if(m<1.5){g.addColorStop(0,'#5d6d84');g.addColorStop(0.3,'#37465e');g.addColorStop(1,'#1e2a42')}
- else{g.addColorStop(0,'#16224a');g.addColorStop(0.3,'#0d1838');g.addColorStop(1,'#070f28')}
- x.fillStyle=g;x.fillRect(0,horizon,W,H-horizon);
- if(m>1.35){cityGround(horizon,clamp((m-1.35)*2.2,0,1));return}
- // wave lanes rushing past, sun glitter on the dawn leg
- x.strokeStyle=m<1?'rgba(255,220,170,.5)':'rgba(220,230,245,.3)';x.lineWidth=2;
- for(let i=0;i<26;i++){const p=((i/26)+(S.dist*0.00035)%(1/26))%1;
-  const yy=horizon+Math.pow(p,2.2)*(H-horizon),ww=30+p*280;
-  x.beginPath();x.moveTo(W*0.74-ww/2+Math.sin(i*7+S.t)*44,yy);x.lineTo(W*0.74+ww/2+Math.sin(i*7+S.t)*44,yy);x.stroke()}
- // islands with pines and lighthouses
- const sorted=isles.map(o=>({o,dz:o.z-(S.dist%22000)})).filter(e=>e.dz>-300&&e.dz<9000).sort((a,b)=>b.dz-a.dz);
- for(const{o,dz}of sorted){const sc=900/(dz+900);
-  const px=W/2+(o.ox-S.px)*sc,py=horizon+(1-sc)*(H-horizon)*0.92+10;
-  const rw=Math.min(o.r*sc*2.4,440),rh=rw*0.24;if(px<-rw||px>W+rw)continue;
-  x.fillStyle=m<1?'#e8d29a':'#8d8574';x.beginPath();x.ellipse(px,py,rw,rh,0,0,7);x.fill();
-  x.fillStyle=o.t>0.5?(m<1?'#3f9e57':'#3c5c46'):(m<1?'#79b84a':'#5c6b42');
-  x.beginPath();x.ellipse(px,py-rh*0.22,rw*0.82,rh*0.8,0,0,7);x.fill();
-  if(sc>0.35){x.fillStyle='rgba(24,70,36,.85)';
-   for(let k=0;k<7;k++){const tx=px+Math.sin(o.z+k*2.4)*rw*0.6,ty=py-rh*0.3+Math.cos(k*3.1)*rh*0.3;
-    x.beginPath();x.moveTo(tx,ty-32*sc);x.lineTo(tx-14*sc,ty);x.lineTo(tx+14*sc,ty);x.closePath();x.fill()}}
-  if(o.t>0.78&&sc>0.28){ // lighthouse with a sweeping beam
-   x.fillStyle='#f4f6f8';x.fillRect(px-4,py-56*sc,8,56*sc);
-   x.fillStyle='#e8452c';x.fillRect(px-4,py-56*sc,8,13*sc);x.fillRect(px-4,py-32*sc,8,11*sc);
-   const ba=Math.sin(S.t*0.9+o.z)*0.7;
-   x.fillStyle='rgba(255,240,180,.28)';x.beginPath();x.moveTo(px,py-58*sc);
-   x.lineTo(px+Math.cos(ba)*340*sc,py-58*sc+Math.sin(ba)*70*sc-26*sc);
-   x.lineTo(px+Math.cos(ba)*340*sc,py-58*sc+Math.sin(ba)*70*sc+26*sc);x.closePath();x.fill();
-   x.fillStyle='#fff6cf';x.beginPath();x.arc(px,py-58*sc,5*sc+2,0,7);x.fill()}
- }
-}
-function cityGround(horizon,a){
- // street grid converging under the night leg
- x.strokeStyle=`rgba(255,190,90,${0.35*a})`;x.lineWidth=2;
- for(let i=-8;i<=8;i++){x.beginPath();x.moveTo(W/2+i*46-S.px*0.12,horizon);
-  x.lineTo(W/2+i*260-S.px*0.5,H);x.stroke()}
- for(let i=0;i<12;i++){const p=((i/12)+(S.dist*0.0006)%(1/12))%1;
-  const yy=horizon+Math.pow(p,2)*(H-horizon);
-  x.beginPath();x.moveTo(0,yy);x.lineTo(W,yy);x.stroke()}
- // lit towers sliding past
- const sorted=city.map(o=>({o,dz:o.z-((S.dist-12500)%9000+9000)%9000}))
-  .filter(e=>e.dz>-200&&e.dz<8000).sort((p,q)=>q.dz-p.dz);
- for(const{o,dz}of sorted){const sc=900/(dz+900);
-  const px=W/2+(o.ox-S.px)*sc,base=horizon+(1-sc)*(H-horizon)*0.94+8;
-  const bw=o.w*sc*2.2,bh=o.h*sc*1.9;if(px<-bw||px>W+bw||bw<3)continue;
-  x.fillStyle='#0a1430';x.fillRect(px-bw/2,base-bh,bw,bh);
-  x.fillStyle=`rgba(255,205,110,${0.85*a})`;
-  const cols=Math.max(1,Math.floor(bw/13)),rows=Math.max(1,Math.floor(bh/16));
-  for(let cx2=0;cx2<cols;cx2++)for(let cy2=0;cy2<rows;cy2++)
-   if(((cx2*7+cy2*13+Math.floor(o.lit*97))%5)<3)
-    x.fillRect(px-bw/2+4+cx2*13,base-bh+5+cy2*16,5,7);
-  if(o.lit>0.86){x.fillStyle='#ff4d4d';x.beginPath();x.arc(px,base-bh-3,3,0,7);x.fill()}
- }
- // searchlight beams sweeping the sky
- for(let i=0;i<3;i++){const bx=W*(0.22+i*0.28),ba=-1.15+Math.sin(S.t*0.45+i*2.2)*0.5;
-  const bg=x.createLinearGradient(bx,H,bx+Math.cos(ba)*620,H+Math.sin(ba)*620);
-  bg.addColorStop(0,`rgba(200,225,255,${0.30*a})`);bg.addColorStop(1,'rgba(200,225,255,0)');
-  x.fillStyle=bg;x.beginPath();x.moveTo(bx,H);
-  x.lineTo(bx+Math.cos(ba-0.045)*640,H+Math.sin(ba-0.045)*640);
-  x.lineTo(bx+Math.cos(ba+0.045)*640,H+Math.sin(ba+0.045)*640);x.closePath();x.fill()}
-}
-function runway(horizon){
- const dz=STRIP_Z-S.dist;if(dz>7000||dz<-1000)return;
- const night=mood()>1.4,sc=900/(Math.max(dz,60)+900);
- const cx=W/2-S.px*sc,cy=horizon+(1-sc)*(H-horizon)*0.95;
- const tw=72*sc+8,bw=350*sc+42,th=cy-48*sc;
- x.fillStyle=night?'#141a2c':'#3c414d';
- x.beginPath();x.moveTo(cx-tw,th);x.lineTo(cx+tw,th);x.lineTo(cx+bw,H);x.lineTo(cx-bw,H);x.closePath();x.fill();
- // edge lights: white by day, glowing amber at night
- for(let i=0;i<=9;i++){const p=i/9,yy=th+Math.pow(p,1.5)*(H-th),ww=tw+(bw-tw)*Math.pow(p,1.5);
-  for(const sgn of[-1,1]){x.fillStyle=night?'#ffd94d':'#fff';
-   if(night){x.shadowColor='#ffb020';x.shadowBlur=14}
-   x.beginPath();x.arc(cx+sgn*ww,yy,Math.max(2.5,6*sc+p*4),0,7);x.fill();x.shadowBlur=0}}
- x.fillStyle='#ffd94d';
- for(let i=0;i<7;i++){const p=i/7,yy=th+Math.pow(p,1.6)*(H-th),ww=3+p*16;x.fillRect(cx-ww/2,yy,ww,8+p*46)}
- x.fillStyle='#fff';for(let i=-3;i<=3;i++)if(i)x.fillRect(cx+i*(tw/3.4)-3,th+6,6,26*sc+6);
- for(let i=0;i<4;i++){x.fillStyle=i<2?'#fff':'#ff3b30';
-  if(night){x.shadowColor=x.fillStyle;x.shadowBlur=12}
-  x.beginPath();x.arc(cx-tw-28-i*17*sc,th+32*sc,Math.max(3,7*sc),0,7);x.fill();x.shadowBlur=0}
- x.fillStyle='#fff';x.font=`bold ${Math.max(13,32*sc)}px Verdana`;x.textAlign='center';
- x.fillText('07',cx,th+74*sc+16);
- if(dz<4200){x.fillStyle='rgba(8,18,36,.8)';rr(cx-150,th-58,300,40,12);x.fill();
-  x.fillStyle='#ffe9a8';x.font='bold 19px Verdana';
-  x.fillText('RWY 07 · '+Math.max(0,Math.round(dz/10))+' m · <125 kt',cx,th-31)}
-}
-function ringDraw(horizon){
- for(let idx=S.ring;idx<Math.min(S.ring+2,rings.length);idx++){
-  const r=rings[idx],dz=r.z-S.dist;if(dz<-40||dz>7200)continue;
-  const sc=900/(Math.max(dz,40)+900),main=idx===S.ring;
-  const cx=W/2+(r.ox-S.px)*sc,cy=horizon+(S.alt-r.oy)*0.55*sc-(1-sc)*36;
-  const rad=Math.max(13,152*sc)*(main?1+Math.sin(S.t*5)*0.035:1);
-  x.save();if(main){x.shadowColor='#ffb020';x.shadowBlur=36}
-  x.strokeStyle=main?'#ffb020':'rgba(255,190,60,.4)';
-  x.lineWidth=Math.max(3.5,17*sc);x.beginPath();x.arc(cx,cy,rad,0,7);x.stroke();
-  x.strokeStyle=main?'#fff3c4':'rgba(255,240,200,.35)';
-  x.lineWidth=Math.max(1.8,6*sc);x.beginPath();x.arc(cx,cy,rad,0,7);x.stroke();x.restore();
-  if(main){
-   for(let i=0;i<8;i++){const a=i/8*6.283+S.t*0.9;x.fillStyle='#fff';
-    x.beginPath();x.arc(cx+Math.cos(a)*rad,cy+Math.sin(a)*rad,Math.max(2,6*sc),0,7);x.fill()}
-   // perfect-centre marker
-   x.strokeStyle='rgba(125,255,176,.85)';x.lineWidth=2.5;
-   x.beginPath();x.arc(cx,cy,rad*0.3,0,7);x.stroke();
-   x.fillStyle='rgba(255,205,70,.95)';x.font='bold 22px Verdana';x.textAlign='center';
-   x.fillText('▼ RING '+(S.ring+1)+' / 18 · '+Math.max(0,Math.round(dz/10))+' m',cx,cy-rad-18);
+function drawSky(leg) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  const c = LEGS[leg].sky;
+  g.addColorStop(0, c[0]); g.addColorStop(.55, c[1]); g.addColorStop(.78, c[2]);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (leg === 0) {                       // dawn sun + lighthouse glow
+    const sx = W * .72, sy = H * .62;
+    const rg = ctx.createRadialGradient(sx, sy, 4, sx, sy, H * .5);
+    rg.addColorStop(0, "#fff3c4"); rg.addColorStop(.12, "#ffd76a99"); rg.addColorStop(1, "#ffd76a00");
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff7d6"; ctx.beginPath(); ctx.arc(sx, sy, 26, 0, TAU); ctx.fill();
   }
- }
-}
-const BALLOON_COLS=[['#e8452c','#fff'],['#2f7fd0','#ffd94d'],['#7a4fd0','#fff'],['#2fa86a','#ffe9a8']];
-function obstacleDraw(horizon){
- const sorted=obstacles.map(o=>({o,dz:o.z-S.dist}))
-  .filter(e=>e.dz>-80&&e.dz<6500&&!e.o.hit).sort((a,b)=>b.dz-a.dz);
- for(const{o,dz}of sorted){
-  const sc=900/(Math.max(dz,50)+900);
-  const cx=W/2+(o.ox-S.px)*sc,cy=horizon+(S.alt-o.oy)*0.55*sc-(1-sc)*30;
-  if(o.kind==='balloon'){
-   const r=Math.max(10,86*sc),cols=BALLOON_COLS[o.hue];
-   x.save();x.beginPath();x.ellipse(cx,cy,r,r*1.12,0,0,7);x.clip();
-   for(let i=0;i<6;i++){x.fillStyle=i%2?cols[0]:cols[1];
-    x.fillRect(cx-r+i*(2*r/6),cy-r*1.15,2*r/6+1,r*2.3)}
-   const bg2=x.createLinearGradient(cx-r,0,cx+r,0);
-   bg2.addColorStop(0,'rgba(0,0,0,.28)');bg2.addColorStop(0.45,'rgba(255,255,255,.20)');bg2.addColorStop(1,'rgba(0,0,0,.28)');
-   x.fillStyle=bg2;x.fillRect(cx-r,cy-r*1.15,2*r,r*2.3);x.restore();
-   x.strokeStyle='rgba(30,24,18,.55)';x.lineWidth=Math.max(1,2*sc);
-   x.beginPath();x.ellipse(cx,cy,r,r*1.12,0,0,7);x.stroke();
-   x.strokeStyle='rgba(40,30,20,.7)';x.lineWidth=Math.max(1,2.4*sc);
-   x.beginPath();x.moveTo(cx-r*0.4,cy+r*0.95);x.lineTo(cx-r*0.22,cy+r*1.42);
-   x.moveTo(cx+r*0.4,cy+r*0.95);x.lineTo(cx+r*0.22,cy+r*1.42);x.stroke();
-   x.fillStyle='#8a5a33';x.fillRect(cx-r*0.26,cy+r*1.42,r*0.52,r*0.4);
-   if(dz<2000){x.fillStyle='rgba(255,140,120,.95)';x.font='bold 17px Verdana';x.textAlign='center';
-    x.fillText('⚠ BALLOON',cx,cy-r*1.3)}
-  }else{
-   const s=Math.max(0.2,sc*1.55);
-   x.save();x.translate(cx,cy);x.scale(o.dir*s,s);
-   x.fillStyle='#46587e';x.beginPath();x.ellipse(0,0,86,15,0,0,7);x.fill();
-   x.fillStyle='#5a6f9c';x.beginPath();x.moveTo(-8,-4);x.lineTo(-44,-42);x.lineTo(-22,-44);x.lineTo(16,-8);x.closePath();x.fill();
-   x.beginPath();x.moveTo(-6,4);x.lineTo(-38,34);x.lineTo(-18,36);x.lineTo(14,8);x.closePath();x.fill();
-   x.fillStyle='#16223c';x.beginPath();x.moveTo(-78,-2);x.lineTo(-104,-30);x.lineTo(-88,-32);x.lineTo(-64,-8);x.closePath();x.fill();
-   x.fillStyle='#bfe3ff';for(let i=0;i<7;i++)x.fillRect(-52+i*17,-6,9,6);
-   // strobes: red left, green right, white tail — blink in turn
-   const blink=Math.floor(S.t*2.4)%3;
-   x.fillStyle=blink===0?'#ff2d20':'#7a1a14';x.beginPath();x.arc(-40,-42,5,0,7);x.fill();
-   x.fillStyle=blink===1?'#2dff6a':'#14532a';x.beginPath();x.arc(-36,34,5,0,7);x.fill();
-   x.fillStyle=blink===2?'#ffffff':'#8a93a8';x.beginPath();x.arc(-100,-28,4.5,0,7);x.fill();
-   x.restore();
-   if(dz<2600){x.fillStyle='rgba(159,232,255,.95)';x.font='bold 17px Verdana';x.textAlign='center';
-    x.fillText('⚠ TRAFFIC',cx,cy-58*s-14)}
+  if (leg === 2) {                       // stars + moon
+    ctx.fillStyle = "#dfe9ff";
+    for (const s of S.course.stars) { ctx.globalAlpha = .35 + .6 * Math.abs(Math.sin(S.t + s.x * 9));
+      ctx.fillRect(s.x * W, s.y * H, s.s, s.s); }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#f4f7ff"; ctx.beginPath(); ctx.arc(W * .82, H * .16, 30, 0, TAU); ctx.fill();
+    ctx.fillStyle = LEGS[2].sky[0]; ctx.beginPath(); ctx.arc(W * .82 + 14, H * .16 - 7, 26, 0, TAU); ctx.fill();
   }
- }
+  if (leg === 1) {                       // storm clouds
+    ctx.fillStyle = "#141a28cc";
+    for (let i = 0; i < 7; i++) {
+      const cx = ((i * 263 - S.z * 1.4) % (W + 420) + W + 420) % (W + 420) - 210;
+      ctx.beginPath(); ctx.ellipse(cx, 34 + (i % 3) * 30, 190, 44, 0, 0, TAU); ctx.fill();
+    }
+  }
+  if (S.flash > 0) { ctx.fillStyle = "rgba(230,238,255," + S.flash * .55 + ")"; ctx.fillRect(0, 0, W, H); }
 }
-function weatherDraw(horizon){
- const m=mood();
- // clouds darken through the storm leg, thin out at night
- for(const c of clouds){
-  const px=((c.a*320-S.dist*0.07-S.head*4)%(W+460)+(W+460))%(W+460)-230;
-  const py=20+c.y*horizon*0.6,s=c.s*(0.75+c.dark*0.5);
-  const dark=clamp(m,0,1.3)/1.3;
-  x.fillStyle=m>1.5?'rgba(30,42,80,.5)':`rgba(${Math.round(255-dark*165)},${Math.round(255-dark*160)},${Math.round(255-dark*140)},${0.72})`;
-  for(const[dx,dy,r]of[[0,0,46],[-42,9,32],[42,9,34],[0,-18,32],[-18,-8,28]]){
-   x.beginPath();x.ellipse(px+dx*s,py+dy*s,r*s,r*0.52*s,0,0,7);x.fill()}
- }
- if(m>0.55&&m<1.6){ // storm rain, slanted by the gust
-  const a=clamp(1-Math.abs(m-1.05)*2.2,0,1);
-  x.strokeStyle=`rgba(200,220,245,${0.5*a})`;x.lineWidth=2;x.beginPath();
-  for(let i=0;i<130;i++){
-   const rx=((i*173.3+S.t*(620+S.wind*9))%(W+120))-60;
-   const ry=((i*291.7+S.t*980)%(H+60))-30;
-   x.moveTo(rx,ry);x.lineTo(rx-7-S.wind*0.35,ry+26)}
-  x.stroke();
- }
+
+function drawGround(leg) {
+  const horizon = H * .78 + (S.y - 60) * 1.1;
+  ctx.fillStyle = LEGS[leg].ground;
+  ctx.fillRect(0, horizon, W, H - horizon);
+  // moving grid = speed sensation
+  ctx.strokeStyle = leg === 2 ? "#3d5a9e55" : "#ffffff30"; ctx.lineWidth = 1;
+  const step = 60, off = S.z % step;
+  for (let i = 0; i < 14; i++) {
+    const dz = i * step - off + 8, p1 = project(-190, 0, S.z + dz), p2 = project(190, 0, S.z + dz);
+    if (!p1 || !p2) continue;
+    ctx.globalAlpha = clamp(1 - dz / 840, 0, 1);
+    ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  for (let gx = -180; gx <= 180; gx += 45) {
+    const a = project(gx, 0, S.z + 10), b = project(gx, 0, S.z + 820);
+    if (!a || !b) continue;
+    ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+  }
+  if (leg === 0) drawLighthouse();
+  if (leg === 2) drawCity();
 }
-function plane(cx,cy,s,roll,pitch){
- const night=mood()>1.4;
- x.save();x.translate(cx,cy);x.rotate(roll*0.75);x.scale(s,s*(1-Math.abs(pitch)*0.12));
- if(S.invuln>0&&Math.floor(S.t*9)%2===0)x.globalAlpha=0.45; // damage flicker
- x.fillStyle='rgba(0,0,0,.18)';x.beginPath();x.ellipse(0,88,195,20,0,0,7);x.fill();
- // tail fin + tailplane
- x.fillStyle='#c93a2e';x.beginPath();x.moveTo(-14,-6);x.lineTo(-58,-68);x.lineTo(-24,-72);x.lineTo(8,-22);x.closePath();x.fill();
- x.fillStyle='#fff';x.beginPath();x.moveTo(-44,-54);x.lineTo(-58,-68);x.lineTo(-24,-72);x.lineTo(-16,-56);x.closePath();x.fill();
- x.fillStyle='#e8b13c';
- x.beginPath();x.moveTo(-124,18);x.lineTo(-24,2);x.lineTo(-16,20);x.lineTo(-112,38);x.closePath();x.fill();
- x.beginPath();x.moveTo(124,18);x.lineTo(24,2);x.lineTo(16,20);x.lineTo(112,38);x.closePath();x.fill();
- // main wing with courier livery
- const wg=x.createLinearGradient(-272,0,272,0);
- wg.addColorStop(0,'#d94f35');wg.addColorStop(0.5,'#f6e7d8');wg.addColorStop(1,'#d94f35');
- x.fillStyle=wg;x.beginPath();
- x.moveTo(-272,44);x.lineTo(-40,8);x.lineTo(40,8);x.lineTo(272,44);
- x.lineTo(252,74);x.lineTo(38,42);x.lineTo(-38,42);x.lineTo(-252,74);x.closePath();x.fill();
- x.fillStyle='#173a5e';x.fillRect(-272,40,36,32);x.fillRect(236,40,36,32);
- x.fillStyle='#173a5e';x.font='bold 17px Verdana';x.textAlign='center';
- x.fillText('SKYLARK',-142,54);x.fillText('07',142,54);
- // fuselage + mail pouch stripe
- const fg=x.createLinearGradient(0,-48,0,60);
- fg.addColorStop(0,'#ffffff');fg.addColorStop(0.55,'#f3e2cf');fg.addColorStop(1,'#c9a582');
- x.fillStyle=fg;x.beginPath();x.ellipse(0,8,45,63,0,0,7);x.fill();
- x.fillStyle='#d94f35';x.beginPath();x.ellipse(0,35,45,35,0,0,Math.PI);x.fill();
- x.fillStyle='#ffd94d';x.font='bold 15px Verdana';x.fillText('✉',0,52);
- // canopy + pilot with scarf
- const cg=x.createLinearGradient(0,-54,0,6);
- cg.addColorStop(0,'#bfeaff');cg.addColorStop(1,'#1c5f8f');
- x.fillStyle=cg;x.beginPath();x.ellipse(0,-22,28,35,0,0,7);x.fill();
- x.fillStyle='#f2c79b';x.beginPath();x.arc(0,-24,12,0,7);x.fill();
- x.fillStyle='#173a5e';x.beginPath();x.arc(0,-29,12,Math.PI,0);x.fill();x.fillRect(-13,-30,26,5);
- x.fillStyle='#e8b13c';x.beginPath();x.ellipse(14,-12+Math.sin(S.t*7)*2,13,5,0.5,0,7);x.fill();
- x.strokeStyle='rgba(255,255,255,.85)';x.lineWidth=3;
- x.beginPath();x.ellipse(-8,-30,10,20,-0.4,0,7);x.stroke();
- // prop blur + spinner
- x.strokeStyle='rgba(30,30,40,.3)';x.lineWidth=9;
- x.beginPath();x.ellipse(0,-60,68,13,0,0,7);x.stroke();
- x.fillStyle='#222';x.beginPath();x.arc(0,-60,10,0,7);x.fill();
- // exhaust puffs while boosting
- if(keys[' ']&&S.boost>0&&S.mode==='fly'){
-  x.fillStyle='rgba(255,190,90,.75)';
-  for(let i=0;i<5;i++){x.beginPath();
-   x.arc((rnd()-0.5)*26,66+i*17,7+i*4.5,0,7);x.fill()}}
- // nav lights, brighter at night
- const glow=night?26:14;
- x.fillStyle='#ff2d20';x.shadowColor='#ff2d20';x.shadowBlur=glow;
- x.beginPath();x.arc(-266,54,7,0,7);x.fill();
- x.fillStyle='#2dff6a';x.shadowColor='#2dff6a';
- x.beginPath();x.arc(266,54,7,0,7);x.fill();x.shadowBlur=0;
- x.restore();
+
+function drawLighthouse() {
+  const z = COURSE / 6, p = project(-95, 0, z);
+  if (!p || p.dz > 900) return;
+  const h = 78 * p.f, w = 13 * p.f;
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i % 2 ? "#e8eef7" : "#c33d4e";
+    ctx.fillRect(p.sx - w / 2 + i * w * .05, p.sy - h * (i + 1) / 5, w - i * w * .1, h / 5);
+  }
+  const beam = S.t * .9;
+  ctx.save(); ctx.translate(p.sx, p.sy - h); ctx.rotate(Math.sin(beam) * .5);
+  const bg = ctx.createLinearGradient(0, 0, 340 * p.f, 0);
+  bg.addColorStop(0, "#fff6c8aa"); bg.addColorStop(1, "#fff6c800");
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(340 * p.f, -26 * p.f); ctx.lineTo(340 * p.f, 26 * p.f);
+  ctx.closePath(); ctx.fill(); ctx.restore();
+  ctx.fillStyle = "#fff2b0"; ctx.beginPath(); ctx.arc(p.sx, p.sy - h, 6 * p.f + 2, 0, TAU); ctx.fill();
 }
-function cockpit(){
- x.fillStyle='#111827';x.beginPath();
- x.moveTo(0,H);x.lineTo(0,H-218);x.quadraticCurveTo(W/2,H-306,W,H-218);x.lineTo(W,H);x.closePath();x.fill();
- x.fillStyle='#1c2739';rr(110,H-208,W-220,190,26);x.fill();
- x.strokeStyle='#3d5a7a';x.lineWidth=3;x.stroke();
- // artificial horizon
- const gx=322,gy=H-114;
- x.save();x.beginPath();x.arc(gx,gy,74,0,7);x.clip();
- x.translate(gx,gy);x.rotate(-S.roll*0.8);x.translate(0,S.pitch*38);
- x.fillStyle='#4aa3e8';x.fillRect(-95,-115,190,115);
- x.fillStyle='#8a5a33';x.fillRect(-95,0,190,115);
- x.fillStyle='#fff';x.fillRect(-95,-2,190,4);
- x.strokeStyle='rgba(255,255,255,.7)';x.lineWidth=2;
- for(const yy of[-44,-22,22,44]){x.beginPath();x.moveTo(-26,yy);x.lineTo(26,yy);x.stroke()}
- x.restore();
- x.strokeStyle='#dfe9f5';x.lineWidth=4;x.beginPath();x.arc(gx,gy,74,0,7);x.stroke();
- x.strokeStyle='#ffd94d';x.lineWidth=5;x.beginPath();
- x.moveTo(gx-48,gy);x.lineTo(gx-14,gy);x.moveTo(gx+14,gy);x.lineTo(gx+48,gy);x.stroke();
- x.fillStyle='#ffd94d';x.beginPath();x.arc(gx,gy,5,0,7);x.fill();
- gauge(552,H-114,63,S.speed/240,'KTS',Math.round(S.speed));
- gauge(728,H-114,63,(S.alt%400)/400,'ALT',Math.round(S.alt*3.28));
- gauge(888,H-114,63,S.head/360,'HDG',String(Math.round(S.head)).padStart(3,'0')+'°');
- // hull + boost lamps
- lamp(1010,H-176,'HULL',S.hull>66?'#2dff6a':S.hull>33?'#ffb020':'#ff5040',Math.max(0,Math.round(S.hull))+'%');
- lamp(1010,H-118,'BOOST',S.boost>0.25?'#39c2ff':'#5a6a82',Math.round(S.boost*100)+'%');
- // throttle quadrant + yoke
- x.fillStyle='#0c1018';rr(1092,H-192,86,152,14);x.fill();
- x.fillStyle='#39465c';x.fillRect(1130,H-172,10,112);
- x.fillStyle='#e8452c';rr(1109,H-172+(1-S.thr)*102,52,26,9);x.fill();
- x.fillStyle='#cfe0f2';x.font='bold 14px Verdana';x.textAlign='center';x.fillText('THR',1135,H-24);
- x.save();x.translate(W/2,H-18);x.rotate(S.roll*0.7);
- x.strokeStyle='#0a0d14';x.lineWidth=17;
- x.beginPath();x.arc(0,30,72,Math.PI*1.1,Math.PI*1.9);x.stroke();x.restore();
- x.fillStyle='#ffd94d';x.font='bold 16px Verdana';x.fillText('SKYLARK 07',W/2,H-28);
+
+function drawCity() {
+  const sorted = S.course.buildings
+    .filter(b => b.z > S.z + 4 && b.z < S.z + 900)
+    .sort((a, b) => b.z - a.z);
+  for (const b of sorted) {
+    const base = project(b.x, 0, b.z), top = project(b.x, b.h, b.z);
+    if (!base || !top) continue;
+    const w = b.w * base.f;
+    ctx.fillStyle = "#0a1128";
+    ctx.fillRect(base.sx - w / 2, top.sy, w, base.sy - top.sy);
+    ctx.fillStyle = "#ffd76a";
+    const cols = 4, rows = 9;
+    for (let cx = 0; cx < cols; cx++) for (let ry = 0; ry < rows; ry++) {
+      const on = Math.sin(b.seed + cx * 12.9 + ry * 78.2) > .1;
+      if (!on) continue;
+      ctx.globalAlpha = .85;
+      ctx.fillRect(base.sx - w / 2 + (cx + .22) * w / cols,
+                   top.sy + (ry + .25) * (base.sy - top.sy) / rows,
+                   Math.max(1, w / cols * .45), Math.max(1, (base.sy - top.sy) / rows * .4));
+    }
+    ctx.globalAlpha = 1;
+  }
+  // searchlights
+  for (let i = 0; i < 3; i++) {
+    const p = project(-120 + i * 120, 0, S.z + 520);
+    if (!p) continue;
+    ctx.save(); ctx.translate(p.sx, p.sy); ctx.rotate(Math.sin(S.t * .6 + i * 2.1) * .45);
+    const g = ctx.createLinearGradient(0, 0, 0, -H * .62);
+    g.addColorStop(0, "#bcd4ff66"); g.addColorStop(1, "#bcd4ff00");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-34, -H * .62); ctx.lineTo(34, -H * .62);
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
 }
-function lamp(px,py,label,col,val){
- x.fillStyle='#0a0f18';rr(px-52,py-24,104,48,10);x.fill();
- x.strokeStyle='#3d5a7a';x.lineWidth=2;x.stroke();
- x.fillStyle=col;x.shadowColor=col;x.shadowBlur=12;
- x.beginPath();x.arc(px-32,py,8,0,7);x.fill();x.shadowBlur=0;
- x.fillStyle='#9fc3e8';x.font='bold 12px Verdana';x.textAlign='left';x.fillText(label,px-18,py-3);
- x.fillStyle='#fff';x.font='bold 16px Verdana';x.fillText(val,px-18,py+16);
+
+function drawRing(r) {
+  const p = project(r.x, r.y, r.z);
+  if (!p || p.dz > 950) return;
+  const rad = r.r * p.f;
+  const next = S.course.rings.find(q => !q.hit);
+  const isNext = next === r;
+  const pulse = isNext ? 1 + Math.sin(S.t * 6) * .05 : 1;
+  ctx.save(); ctx.translate(p.sx, p.sy);
+  ctx.lineWidth = Math.max(2, 2.6 * p.f);
+  ctx.strokeStyle = r.hit === 1 ? "#7ee787" : r.hit === -1 ? "#8a93a866"
+    : isNext ? "#ffd76a" : "#cfe2ffbb";
+  if (isNext) { ctx.shadowColor = "#ffd76a"; ctx.shadowBlur = 18; }
+  ctx.beginPath(); ctx.arc(0, 0, rad * pulse, 0, TAU); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = Math.max(1, p.f);
+  ctx.strokeStyle = "#ffffff55";
+  ctx.beginPath(); ctx.arc(0, 0, rad * .78, 0, TAU); ctx.stroke();
+  if (isNext && p.dz > 60) {           // guide chevrons
+    ctx.fillStyle = "#ffd76a";
+    for (let i = 0; i < 4; i++) {
+      const a = S.t * 2 + i * Math.PI / 2;
+      ctx.save(); ctx.rotate(a); ctx.translate(rad * 1.22, 0); ctx.rotate(Math.PI / 4);
+      const s = Math.max(3, 4.5 * p.f); ctx.fillRect(-s / 2, -s / 2, s, s); ctx.restore();
+    }
+  }
+  ctx.restore();
 }
-function gauge(cx,cy,r,frac,label,val){
- x.fillStyle='#0a0f18';x.beginPath();x.arc(cx,cy,r,0,7);x.fill();
- x.strokeStyle='#dfe9f5';x.lineWidth=4;x.stroke();
- for(let i=0;i<=10;i++){const a=Math.PI*0.75+i/10*Math.PI*1.5;
-  x.strokeStyle=i>8?'#ff5040':'#cfe0f2';x.lineWidth=3;x.beginPath();
-  x.moveTo(cx+Math.cos(a)*(r-12),cy+Math.sin(a)*(r-12));
-  x.lineTo(cx+Math.cos(a)*(r-4),cy+Math.sin(a)*(r-4));x.stroke()}
- const a=Math.PI*0.75+clamp(frac,0,1)*Math.PI*1.5;
- x.strokeStyle='#ffd94d';x.lineWidth=5;x.beginPath();
- x.moveTo(cx,cy);x.lineTo(cx+Math.cos(a)*(r-16),cy+Math.sin(a)*(r-16));x.stroke();
- x.fillStyle='#fff';x.beginPath();x.arc(cx,cy,6,0,7);x.fill();
- x.fillStyle='#9fc3e8';x.font='bold 14px Verdana';x.textAlign='center';x.fillText(label,cx,cy+31);
- x.fillStyle='#fff';x.font='bold 19px Verdana';x.fillText(val,cx,cy-24);
+
+function drawObstacle(o) {
+  const p = project(o.x, o.y + Math.sin(S.t * 1.4 + o.ph) * 2.4, o.z);
+  if (!p || p.dz > 900) return;
+  const s = p.f;
+  ctx.save(); ctx.translate(p.sx, p.sy);
+  if (o.kind === "balloon") {
+    for (let i = -2; i <= 2; i++) {
+      ctx.fillStyle = i % 2 ? "#e8eef7" : "#c33d4e";
+      ctx.beginPath();
+      ctx.ellipse(i * 4.4 * s, 0, 4.6 * s, 11 * s, 0, 0, TAU); ctx.fill();
+    }
+    ctx.strokeStyle = "#2b2b2b"; ctx.lineWidth = Math.max(1, s);
+    ctx.beginPath(); ctx.moveTo(-6 * s, 9 * s); ctx.lineTo(-3 * s, 16 * s);
+    ctx.moveTo(6 * s, 9 * s); ctx.lineTo(3 * s, 16 * s); ctx.stroke();
+    ctx.fillStyle = "#7a5230"; ctx.fillRect(-4 * s, 16 * s, 8 * s, 5 * s);
+  } else {
+    const dir = o.vx > 0 ? 1 : -1;
+    ctx.scale(dir, 1);
+    ctx.fillStyle = "#d7e2f2";
+    ctx.beginPath(); ctx.ellipse(0, 0, 13 * s, 3.4 * s, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = "#8fb3e8";
+    ctx.beginPath(); ctx.moveTo(-2 * s, 0); ctx.lineTo(-9 * s, -8 * s); ctx.lineTo(-5 * s, 0); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-11 * s, 0); ctx.lineTo(-16 * s, -6 * s); ctx.lineTo(-13 * s, 1 * s); ctx.fill();
+    if (Math.sin(S.t * 7 + o.ph) > 0) {
+      ctx.fillStyle = "#ff5566"; ctx.beginPath(); ctx.arc(0, -2 * s, 2.2 * s + 1, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = "#ffd76a";
+    for (let i = 0; i < 5; i++) ctx.fillRect((2 + i * 2.2) * s, -1.2 * s, 1.4 * s, 1.6 * s);
+  }
+  ctx.restore();
 }
-function bar(px,py,w,frac,col,label,val){
- x.fillStyle='#bfe3ff';x.font='bold 13px Verdana';x.textAlign='left';x.fillText(label,px,py-6);
- x.fillStyle='#26344c';rr(px,py,w,15,7);x.fill();
- x.fillStyle=col;if(frac>0.01){rr(px,py,Math.max(15,w*clamp(frac,0,1)),15,7);x.fill()}
- x.fillStyle='#fff';x.font='bold 13px Verdana';x.textAlign='right';x.fillText(val,px+w,py-6);
+
+function drawPlane() {
+  if (S.cockpit) return drawCockpit();
+  const blink = S.invuln > 0 && Math.sin(S.t * 26) > 0;
+  ctx.save();
+  ctx.translate(W / 2, H * .60);
+  ctx.rotate(S.roll * .8);
+  ctx.scale(1, 1 - Math.abs(S.pitch) * .35);
+  ctx.globalAlpha = blink ? .35 : 1;
+  const bob = Math.sin(S.t * 3.2) * 3;
+  ctx.translate(0, bob);
+  // wings
+  const wingGrad = ctx.createLinearGradient(-150, 0, 150, 0);
+  wingGrad.addColorStop(0, "#b23a48"); wingGrad.addColorStop(.5, "#e4572e"); wingGrad.addColorStop(1, "#b23a48");
+  ctx.fillStyle = wingGrad;
+  ctx.beginPath();
+  ctx.moveTo(-152, 26); ctx.quadraticCurveTo(-70, 2, -16, 6);
+  ctx.lineTo(16, 6); ctx.quadraticCurveTo(70, 2, 152, 26);
+  ctx.quadraticCurveTo(70, 30, 14, 24); ctx.lineTo(-14, 24);
+  ctx.quadraticCurveTo(-70, 30, -152, 26); ctx.fill();
+  // tail
+  ctx.fillStyle = "#c33d4e";
+  ctx.beginPath(); ctx.moveTo(-46, 58); ctx.lineTo(0, 44); ctx.lineTo(46, 58);
+  ctx.lineTo(30, 66); ctx.lineTo(-30, 66); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, 66); ctx.lineTo(0, 34); ctx.lineTo(13, 60); ctx.closePath();
+  ctx.fillStyle = "#e4572e"; ctx.fill();
+  // fuselage
+  const body = ctx.createLinearGradient(0, -34, 0, 70);
+  body.addColorStop(0, "#f4f7fb"); body.addColorStop(.6, "#c9d6e8"); body.addColorStop(1, "#8fa6c4");
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.ellipse(0, 16, 19, 52, 0, 0, TAU); ctx.fill();
+  // canopy + mail sack
+  ctx.fillStyle = "#274b73";
+  ctx.beginPath(); ctx.ellipse(0, -2, 11, 19, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = "#bfe0ff88";
+  ctx.beginPath(); ctx.ellipse(-3, -8, 4.5, 9, -.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = "#8a6b3f";
+  ctx.beginPath(); ctx.ellipse(0, 34, 12, 14, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(-7, 28, 14, 9);
+  ctx.strokeStyle = "#c33d4e"; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(-7, 28); ctx.lineTo(0, 34); ctx.lineTo(7, 28); ctx.stroke();
+  // prop blur
+  ctx.fillStyle = "#ffffff2b";
+  ctx.beginPath(); ctx.ellipse(0, -38, 44, 7, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+  // speed lines when boosting
+  if (S.speed > 70 && S.mode === "fly") {
+    ctx.strokeStyle = "#ffffff66"; ctx.lineWidth = 2;
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * TAU + S.t * .7;
+      const r1 = H * .34 + (i % 4) * 26, r2 = r1 + 46;
+      ctx.beginPath();
+      ctx.moveTo(W / 2 + Math.cos(a) * r1, H * .54 + Math.sin(a) * r1 * .72);
+      ctx.lineTo(W / 2 + Math.cos(a) * r2, H * .54 + Math.sin(a) * r2 * .72);
+      ctx.stroke();
+    }
+  }
 }
-function hud(){
- x.fillStyle='rgba(8,18,36,.74)';rr(18,16,W-36,66,16);x.fill();
- x.strokeStyle='rgba(140,200,255,.5)';x.lineWidth=2;x.stroke();
- x.textAlign='left';x.fillStyle='#ffd94d';x.font='bold 24px Verdana';
- x.fillText('✈ SKYLARK RUN II',36,58);
- x.fillStyle='#fff';x.font='bold 20px Verdana';
- x.fillText('SCORE '+S.score,352,58);
- x.fillStyle=mult()>1?'#7dffb0':'#bcd8f2';
- x.fillText('COMBO ×'+mult()+' ('+S.combo+')',545,58);
- x.fillStyle='#fff';x.fillText('RINGS '+S.ring+'/18',760,58);
- x.fillStyle=S.time<25?'#ff6b5e':'#fff';
- x.fillText('TIME '+Math.max(0,Math.ceil(S.time))+'s',915,58);
- x.fillStyle='#bfe3ff';x.font='bold 17px Verdana';
- x.fillText('WIND '+(S.wind>=0?'→':'←')+Math.abs(Math.round(S.wind))+'kt',1075,58);
- tape(28,150,S.alt,0,650,'ALT ft',Math.round(S.alt*3.28));
- tape(W-118,150,S.speed,0,240,'SPEED kt',Math.round(S.speed));
- // heading strip
- x.fillStyle='rgba(8,18,36,.74)';rr(W/2-218,92,436,44,12);x.fill();
- x.font='bold 19px Verdana';x.textAlign='center';
- const dirs=['N','NE','E','SE','S','SW','W','NW'];
- for(let i=-3;i<=3;i++){const h=((Math.round(S.head/45)+i)%8+8)%8;
-  x.fillStyle=i===0?'#ffd94d':'#bcd8f2';x.fillText(dirs[h],W/2+i*62,121)}
- x.fillStyle='#ffd94d';x.beginPath();
- x.moveTo(W/2-9,92);x.lineTo(W/2+9,92);x.lineTo(W/2,104);x.closePath();x.fill();
- x.fillStyle='#fff';x.font='bold 16px Verdana';
- x.fillText('HDG '+String(Math.round(S.head)).padStart(3,'0')+'° · VSI '+(S.vsi>=0?'+':'')+Math.round(S.vsi*60)+' fpm',W/2,158);
- // leg banner on transitions
- if(S.banner>0&&S.mode==='fly'){
-  const a=clamp(S.banner,0,1);
-  x.fillStyle=`rgba(8,18,36,${0.78*a})`;rr(W/2-330,196,660,86,18);x.fill();
-  x.strokeStyle=`rgba(255,176,32,${a})`;x.lineWidth=3;x.stroke();
-  x.fillStyle=`rgba(255,217,77,${a})`;x.font='bold 34px Verdana';x.textAlign='center';
-  x.fillText(LEGS[S.leg].name,W/2,238);
-  x.fillStyle=`rgba(232,243,255,${a})`;x.font='19px Verdana';
-  x.fillText(LEGS[S.leg].sub,W/2,266);
- }
- // left-bottom stack: throttle, hull, boost (cockpit has lamps instead)
- if(S.cam!=='cockpit'){x.fillStyle='rgba(8,18,36,.74)';rr(28,H-196,216,150,14);x.fill();
- bar(44,H-158,184,S.thr,'#ffb020','THROTTLE',Math.round(S.thr*100)+'%');
- bar(44,H-112,184,Math.max(0,S.hull)/100,S.hull>66?'#2dff6a':S.hull>33?'#ffb020':'#ff5040','HULL',Math.max(0,Math.round(S.hull))+'%');
- bar(44,H-66,184,S.boost,'#39c2ff','BOOST',Math.round(S.boost*100)+'%');}
- if(S.speed<55&&S.mode==='fly'&&S.dist>240){
-  x.fillStyle='#ff5040';x.font='bold 29px Verdana';x.textAlign='center';
-  x.fillText('⚠ STALL — NOSE DOWN / THROTTLE UP',W/2,322)}
- if(S.hull<=34&&S.hull>0&&S.mode==='fly'){
-  x.fillStyle='#ff8a5e';x.font='bold 22px Verdana';x.textAlign='center';
-  x.fillText('⚠ HULL CRITICAL — one more hit ends the run',W/2,352)}
- if(S.msgT>0&&S.banner<=0){x.font='bold 20px Verdana';
-  const w=x.measureText(S.msg).width+72;
-  x.fillStyle='rgba(8,18,36,.84)';rr(W/2-w/2,168,w,45,14);x.fill();
-  x.fillStyle='#ffe9a8';x.textAlign='center';x.fillText(S.msg,W/2,198)}
- // floating score popups
- for(const p of S.popups){
-  x.globalAlpha=clamp(1.5-p.age,0,1);x.fillStyle=p.col;
-  x.font='bold 27px Verdana';x.textAlign='center';
-  x.fillText(p.txt,p.x,p.y-p.age*56);x.globalAlpha=1}
- if(S.flash>0){x.fillStyle=`rgba(255,205,70,${S.flash*0.2})`;x.fillRect(0,0,W,H)}
- if(S.cam!=='cockpit')minimap();
- if(S.paused){x.fillStyle='rgba(6,12,28,.55)';x.fillRect(0,0,W,H);
-  x.fillStyle='#fff';x.font='bold 46px Verdana';x.textAlign='center';
-  x.fillText('⏸ PAUSED',W/2,H/2)}
+
+function drawCockpit() {
+  ctx.save();
+  ctx.translate(W / 2, H);
+  ctx.rotate(S.roll * .35);
+  // nose
+  const g = ctx.createLinearGradient(0, -H * .34, 0, 0);
+  g.addColorStop(0, "#e4572e"); g.addColorStop(1, "#7e2436");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(-W * .30, 0); ctx.quadraticCurveTo(-W * .07, -H * .30, 0, -H * .315);
+  ctx.quadraticCurveTo(W * .07, -H * .30, W * .30, 0); ctx.closePath(); ctx.fill();
+  // dashboard
+  ctx.fillStyle = "#141c2e";
+  ctx.beginPath();
+  ctx.moveTo(-W * .46, 0); ctx.quadraticCurveTo(0, -H * .20, W * .46, 0); ctx.closePath(); ctx.fill();
+  const dial = (dx, label, frac, color) => {
+    const x = dx * W, y = -H * .075, r = Math.min(W, H) * .052;
+    ctx.fillStyle = "#0a0f1d"; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    ctx.strokeStyle = "#5d7bab"; ctx.lineWidth = 2; ctx.stroke();
+    const a = Math.PI * .75 + clamp(frac, 0, 1) * Math.PI * 1.5;
+    ctx.strokeStyle = color; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * r * .8, y + Math.sin(a) * r * .8); ctx.stroke();
+    ctx.fillStyle = "#cfe2ff"; ctx.font = "11px ui-monospace,monospace"; ctx.textAlign = "center";
+    ctx.fillText(label, x, y + r + 14);
+  };
+  dial(-.20, "SPEED", S.speed / 100, "#ffd76a");
+  dial(-.07, "ALT", S.y / 140, "#7ee787");
+  dial(.07, "HULL", Math.max(0, S.hull), S.hull > .4 ? "#7ee787" : "#ff5566");
+  dial(.20, "BOOST", S.boost, "#8fb3e8");
+  // gunsight ring
+  ctx.strokeStyle = "#ffd76abb"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(0, -H * .46, 26, 0, TAU); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-40, -H * .46); ctx.lineTo(-14, -H * .46);
+  ctx.moveTo(14, -H * .46); ctx.lineTo(40, -H * .46);
+  ctx.moveTo(0, -H * .46 - 40); ctx.lineTo(0, -H * .46 - 14);
+  ctx.stroke();
+  ctx.restore();
 }
-function minimap(){
- x.fillStyle='rgba(8,24,44,.8)';rr(W-246,H-246,218,218,16);x.fill();
- x.strokeStyle='rgba(140,200,255,.5)';x.lineWidth=2;x.stroke();
- // three leg bands
- const bands=['rgba(255,170,80,.16)','rgba(120,150,200,.20)','rgba(70,90,200,.26)'];
- for(let i=0;i<3;i++){x.fillStyle=bands[i];
-  x.fillRect(W-238+i*66,H-238,66,202)}
- x.strokeStyle='#2fa8c9';x.lineWidth=3;x.beginPath();
- x.moveTo(W-228,H-58);x.quadraticCurveTo(W-150,H-150,W-52,H-222);x.stroke();
- rings.forEach((r,i)=>{const px=W-228+(i/17)*176,py=H-58-(i/17)*164;
-  x.strokeStyle=r.perfect?'#7dffb0':r.got?'#2dff6a':i===S.ring?'#ffb020':'rgba(255,255,255,.55)';
-  x.lineWidth=i===S.ring?4:2;x.beginPath();x.arc(px,py,6,0,7);x.stroke()});
- for(const o of obstacles){if(o.hit)continue;
-  const p=clamp(o.z/STRIP_Z,0,1),px=W-228+p*176,py=H-58-p*164;
-  x.fillStyle=o.kind==='balloon'?'#ff9a8a':'#9fe8ff';
-  x.beginPath();x.arc(px,py,3.2,0,7);x.fill()}
- const pp=clamp(S.dist/STRIP_Z,0,1);
- x.fillStyle='#fff';x.beginPath();x.arc(W-228+pp*176,H-58-pp*164,6,0,7);x.fill();
- x.strokeStyle='#ffd94d';x.lineWidth=2.5;x.stroke();
- x.fillStyle='#bfe3ff';x.font='bold 13px Verdana';x.textAlign='left';
- x.font='bold 12px Verdana';x.fillText('DAWN→STORM→NIGHT→07',W-242,H-254);
+
+function drawRain() {
+  if (legAt(S.z) !== 1 || S.mode !== "fly") return;
+  ctx.strokeStyle = "#cfe2ff77"; ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let i = 0; i < 130; i++) {
+    const x = (i * 173 + S.t * 900) % W, y = (i * 311 + S.t * 1500) % H;
+    ctx.moveTo(x, y); ctx.lineTo(x - 7 - S.wind * .3, y + 22);
+  }
+  ctx.stroke();
 }
-function tape(px,py,val,lo,hi,label,shown){
- x.fillStyle='rgba(8,18,36,.74)';rr(px,py,90,330,14);x.fill();
- x.strokeStyle='rgba(140,200,255,.45)';x.lineWidth=2;x.stroke();
- const f=clamp((val-lo)/(hi-lo),0,1),yy=py+300-f*260;
- x.strokeStyle='rgba(255,255,255,.5)';x.lineWidth=2;
- for(let i=0;i<=6;i++){const ty=py+40+i*43;
-  x.beginPath();x.moveTo(px+10,ty);x.lineTo(px+34,ty);x.stroke();
-  x.fillStyle='#9fc3e8';x.font='12px Verdana';x.textAlign='left';
-  x.fillText(Math.round(hi-(hi-lo)*i/6),px+38,ty+4)}
- x.fillStyle='#ffb020';x.beginPath();
- x.moveTo(px+88,yy);x.lineTo(px+66,yy-11);x.lineTo(px+66,yy+11);x.closePath();x.fill();
- x.fillStyle='#fff';x.font='bold 20px Verdana';x.textAlign='center';x.fillText(shown,px+45,py+322);
- x.fillStyle='#bfe3ff';x.font='bold 13px Verdana';x.fillText(label,px+45,py+24);
+
+function drawPopups() {
+  ctx.textAlign = "center"; ctx.font = "700 21px ui-monospace,monospace";
+  for (const p of S.popups) {
+    const q = project(p.x, p.y + (1.3 - p.life) * 16, p.z);
+    if (!q) continue;
+    ctx.globalAlpha = clamp(p.life, 0, 1);
+    ctx.fillStyle = "#ffd76a";
+    ctx.fillText(p.text, q.sx, q.sy);
+  }
+  ctx.globalAlpha = 1;
 }
-function panel(title,lines,btn,gradeLetter){
- x.fillStyle='rgba(6,12,28,.6)';x.fillRect(0,0,W,H);
- x.fillStyle='rgba(10,22,44,.93)';rr(W/2-450,128,900,604,30);x.fill();
- x.strokeStyle='#ffb020';x.lineWidth=4;x.stroke();
- x.textAlign='center';x.fillStyle='#ffd94d';x.font='bold 58px Verdana';
- x.fillText(title,W/2,222);
- if(gradeLetter){ // big stamped grade on the settlement sheet
-  x.save();x.translate(W/2+322,300);x.rotate(-0.16);
-  x.strokeStyle='#7dffb0';x.lineWidth=5;x.beginPath();x.arc(0,0,62,0,7);x.stroke();
-  x.fillStyle='#7dffb0';x.font='bold 74px Verdana';x.fillText(gradeLetter,0,26);
-  x.font='bold 15px Verdana';x.fillText('GRADE',0,50);x.restore()}
- x.fillStyle='#e8f3ff';x.font='21px Verdana';
- lines.forEach((l,i)=>x.fillText(l,W/2,286+i*38));
- x.fillStyle='#e8452c';rr(W/2-215,634,430,64,32);x.fill();
- x.fillStyle='#fff';x.font='bold 25px Verdana';x.fillText(btn,W/2,676);
+
+function drawMinimap() {
+  const w = 230, h = 34, x = W - w - 18, y = 16;
+  ctx.fillStyle = "#0a1024b8";
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 9); ctx.fill();
+  ctx.strokeStyle = "#5d7bab"; ctx.lineWidth = 1; ctx.stroke();
+  const cols = ["#e8906f", "#5d6b84", "#3d5a9e"];
+  for (let i = 0; i < 3; i++) { ctx.fillStyle = cols[i] + "88"; ctx.fillRect(x + 6 + i * (w - 12) / 3, y + 6, (w - 12) / 3 - 2, 8); }
+  for (const r of S.course.rings) {
+    ctx.fillStyle = r.hit === 1 ? "#7ee787" : r.hit === -1 ? "#666" : "#ffd76a";
+    ctx.beginPath(); ctx.arc(x + 6 + (r.z / COURSE) * (w - 12), y + 24, 2.6, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = "#fff";
+  const px = x + 6 + clamp(S.z / COURSE, 0, 1) * (w - 12);
+  ctx.beginPath(); ctx.moveTo(px, y + 17); ctx.lineTo(px - 5, y + 28); ctx.lineTo(px + 5, y + 28);
+  ctx.closePath(); ctx.fill();
 }
-function draw(){
- const horizon=H*0.52-S.pitch*70+S.alt*0.06;
- x.save();
- if(S.shake>0){x.translate((Math.random()-0.5)*24*S.shake,(Math.random()-0.5)*17*S.shake);S.shake*=0.92}
- x.translate(W/2,horizon);x.rotate(-S.roll*0.14);x.translate(-W/2,-horizon);
- sky();mountains(horizon);ground(horizon);runway(horizon);
- obstacleDraw(horizon);ringDraw(horizon);weatherDraw(horizon);
- x.restore();
- if(S.cam==='cockpit'&&S.mode!=='title')cockpit();
- else plane(W/2+S.roll*90,H*0.66-S.pitch*46,1.05,S.roll,S.pitch);
- hud();
- if(S.mode==='title')panel('SKYLARK RUN II',[
-   'Storm Courier — one mail plane, three legs of weather,',
-   'eighteen amber rings and a night strip at the far end.',
-   'LEG 1 dawn coast · LEG 2 storm front · LEG 3 night city',
-   'W/S or ↑/↓ pitch · A/D or ←/→ bank · mouse steers too',
-   'SHIFT/CTRL throttle · SPACE boost · C cockpit · P pause · R restart',
-   'Chain rings for combo ×4, dodge balloons and traffic,',
-   'mind your hull — then land on RWY 07 below 125 kt.',
-   S.best?'Best score so far: '+S.best:''],
-   '▶  PRESS ENTER TO FLY');
- if(S.mode==='done'){
-  const stats=['Rings '+S.ring+'/18 · perfect centres '+S.perfects+' · best combo '+S.bestCombo,
-   'Near misses '+S.nearMiss+' · hull '+Math.max(0,Math.round(S.hull))+'% · time left '+Math.max(0,Math.ceil(S.time))+'s',
-   'FINAL SCORE  '+S.score+(S.score>=S.best&&S.best>0?'  ★ NEW BEST':'  ·  best '+S.best)];
-  if(S.landed)panel('TOUCHDOWN! 🛬',[
-    'Through dawn, storm and city lights, Skylark 07 is down',
-    'on RWY 07 with the mail pouch intact.','',...stats,'',
-    'The night crew stamps your logbook.'],'↻  FLY AGAIN (ENTER)',grade());
-  else if(S.crash)panel(S.hull<=0?'BROKE UP 💥':'PRANGED HER 💥',[
-    S.hull<=0?'One hit too many — the storm keeps the mail tonight.'
-      :'Skylark 07 met the ground a little too personally.','',...stats,'',
-    'Tip: slow below 125 kt, wings level, over the threshold bars.'],
-    '↻  TRY AGAIN (ENTER)');
-  else panel('OUT OF TIME ⏱',[
-    'The clock ran out somewhere over the route.','',...stats,'',
-    'Tip: every ring buys +4s — boost between gates.'],'↻  TRY AGAIN (ENTER)');
- }
+
+function drawHud() {
+  if (S.mode === "title") { hud.innerHTML = ""; return; }
+  const mult = Math.min(4, 1 + Math.floor(S.combo / 3));
+  hud.innerHTML =
+    "SCORE <b>" + S.score + "</b> &nbsp; RINGS <b>" + S.threaded + "/18</b>" +
+    (S.combo > 1 ? " &nbsp; COMBO <b>" + S.combo + " ×" + mult + "</b>" : "") + "<br>" +
+    "SPD " + Math.round(S.speed * 3.6) + " km/h &nbsp; ALT " + Math.round(S.y * 3) + " m" +
+    " &nbsp; WIND " + (S.wind >= 0 ? "→" : "←") + Math.abs(Math.round(S.wind)) + "<br>" +
+    "HULL <span class='bar'><i style='width:" + Math.max(0, S.hull * 100) + "%;" +
+    (S.hull <= .4 ? "background:#ff5566" : "") + "'></i></span> " +
+    "BOOST <span class='bar' id='boostbar'><i style='width:" + S.boost * 100 + "%'></i></span>" +
+    (S.paused ? "<br><b>PAUSED</b>" : "");
+  drawMinimap();
 }
-// deterministic screenshot tableaux — real renders of this code
-if(SHOT){
- const conf={
-  dawn:{mode:'fly',dist:2450,px:-60,alt:235,speed:138,thr:0.82,roll:0.2,pitch:0.22,ring:2,combo:2,score:1450,time:128,cam:'chase',leg:0,banner:0},
-  storm:{mode:'fly',dist:8650,px:40,alt:285,speed:172,thr:0.95,roll:-0.42,pitch:0.08,ring:8,combo:7,bestCombo:7,perfects:3,score:6240,time:88,cam:'chase',leg:1,banner:2.6,hull:66,boost:0.45},
-  cockpit:{mode:'fly',dist:15800,px:-30,alt:330,speed:181,thr:0.86,roll:0.3,pitch:-0.06,ring:14,combo:5,perfects:5,score:10850,time:54,cam:'cockpit',leg:2,hull:100},
-  results:{mode:'done',landed:true,dist:20600,px:0,alt:90,speed:96,thr:0.3,roll:-0.05,pitch:-0.14,ring:18,combo:11,bestCombo:11,perfects:7,nearMiss:4,score:15680,best:15680,time:23,cam:'chase',leg:2,hull:66}
- }[SHOT];
- if(conf){Object.assign(S,conf);
-  rings.forEach((r,i)=>{r.got=i<S.ring;r.perfect=i<S.perfects});
-  S.msg=SHOT==='storm'?'Dead centre! +4s — 8 of 18 · combo ×3'
-       :SHOT==='cockpit'?'Traffic ahead — watch the strobes':'';
-  S.msgT=S.msg?3:0;S.t=16;S.wind=SHOT==='storm'?19:6;S.vsi=SHOT==='dawn'?9:-4;
-  if(SHOT==='storm'){S.popups=[{txt:'PERFECT +936  ×3',col:'#7dffb0',age:0.35,x:W/2+90,y:H*0.4},
-    {txt:'NEAR MISS +450',col:'#9fe8ff',age:0.8,x:W/2-230,y:H*0.47}]}
- }
+
+function drawTitle() {
+  center.innerHTML =
+    "<h1>SKYLARK RUN II</h1><p style='letter-spacing:3px;color:#ffd76a'>STORM COURIER</p>" +
+    "<p>Thread 18 rings through dawn, storm and the night city.</p>" +
+    "<p>Combos multiply. Balloons and traffic bite. Land the S.</p>" +
+    (S.best ? "<p>Best score " + S.best + "</p>" : "") +
+    "<button class='btn' id='go'>TAKE OFF</button>";
+  document.getElementById("go").onclick = () => { audio(); startRun(); };
 }
-let last=performance.now();
-function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;
- if(!SHOT)update(dt);else{S.t+=dt*0.25;if(S.bolt>0)S.bolt-=dt}
- draw();requestAnimationFrame(frame)}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = clamp((now - (frame.last || now)) / 1000, 0, .05);
+  frame.last = now;
+  update(dt);
+  const leg = legAt(S.z);
+  ctx.save();
+  if (S.shake > 0) ctx.translate(rand(-1, 1) * S.shake * 9, rand(-1, 1) * S.shake * 9);
+  ctx.translate(W / 2, H / 2); ctx.rotate(S.roll * .06); ctx.translate(-W / 2, -H / 2);
+  drawSky(leg);
+  drawGround(leg);
+  const far = [...S.course.rings, ...S.course.obstacles]
+    .filter(o => o.z > S.z + 2 && o.z < S.z + 980)
+    .sort((a, b) => b.z - a.z);
+  for (const o of far) (o.r === 17 && o.leg !== undefined ? drawRing : drawObstacle)(o);
+  drawRain();
+  drawPopups();
+  drawPlane();
+  ctx.restore();
+  drawHud();
+}
+
+// demo hooks for screenshots: ?shot=dawn|storm|cockpit|results
+const shot = new URLSearchParams(location.search).get("shot");
+if (shot) {
+  startRun();
+  if (shot === "storm") { S.z = COURSE / 3 + 700; S.leg = 1; S.combo = 5; S.score = 1450; S.threaded = 7;
+    showToast("COMBO 5 · ×2"); S.popups.push({ x: 0, y: 84, z: S.z + 130, text: "PERFECT +500", life: 1.2 }); }
+  if (shot === "cockpit") { S.z = COURSE * 2 / 3 + 650; S.leg = 2; S.cockpit = true;
+    S.score = 2680; S.threaded = 13; S.combo = 4; }
+  if (shot === "dawn") { S.z = 620; S.score = 350; S.threaded = 2; }
+  if (shot === "results") { S.score = 2950; S.threaded = 16; S.perfect = 6; S.bestCombo = 9;
+    S.near = 3; S.hull = .66; S.t = 96.4; finish(true); }
+  banner.innerHTML = "";
+  if (shot === "storm") showBanner(LEGS[1].name, LEGS[1].sub);
+  if (shot === "cockpit") showBanner(LEGS[2].name, LEGS[2].sub);
+} else {
+  drawTitle();
+}
 requestAnimationFrame(frame);
-</script></body></html>
+</script>
+</body>
+</html>
